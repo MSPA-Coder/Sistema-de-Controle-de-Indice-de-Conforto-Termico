@@ -29,18 +29,71 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from sharedauth.config import ler_flag
 
 from app.app_factory import HOSTS_LOOPBACK, AppConfig, _validar_transporte
 
 RAIZ = Path(__file__).resolve().parents[1]
 
-#: `${VAR:-padrao}` do Compose: o que vale quando ninguém define a variável.
-PADRAO_COMPOSE = re.compile(
-    r"CONFORTO_COOKIE_SEGURO:\s*\$\{CONFORTO_COOKIE_SEGURO:-([^}]*)\}"
+INTERPOLACAO_COMPOSE = re.compile(
+    r"^\$\{(?P<nome>[A-Z][A-Z0-9_]*)(?:(?P<operador>:-|-)(?P<padrao>[^}]*))?\}$"
 )
 VALOR_ENV = re.compile(r"^CONFORTO_COOKIE_SEGURO=(.*)$", re.M)
-HOST_COMPOSE = re.compile(r"CONFORTO_HOST:\s*(\S+)")
+
+
+def _carregar_compose(texto: str) -> dict:
+    dados = yaml.safe_load(texto)
+    assert isinstance(dados, dict) and isinstance(dados.get("services"), dict)
+    return dados
+
+
+def _ambiente_do_servico(compose: dict, nome: str) -> dict[str, str]:
+    servico = compose["services"].get(nome)
+    assert isinstance(servico, dict), f"servico {nome} nao encontrado no compose.yaml"
+    ambiente = servico.get("environment", {})
+    if isinstance(ambiente, dict):
+        return {str(chave): "" if valor is None else str(valor) for chave, valor in ambiente.items()}
+    if isinstance(ambiente, list):
+        return {
+            item.split("=", 1)[0]: item.split("=", 1)[1] if "=" in item else ""
+            for item in ambiente
+        }
+    raise AssertionError(f"environment invalido para {nome}: {type(ambiente).__name__}")
+
+
+def _resolver_compose(valor: str, nome_esperado: str) -> str:
+    """Resolve literal ou default simples; rejeita interpolation fora deste contrato."""
+    if "${" not in valor:
+        return valor
+    achado = INTERPOLACAO_COMPOSE.fullmatch(valor)
+    assert achado, f"interpolacao Compose nao suportada para {nome_esperado}: {valor!r}"
+    assert achado.group("nome") == nome_esperado, (
+        f"esperava {nome_esperado}, recebi {achado.group('nome')}"
+    )
+    padrao = achado.group("padrao")
+    assert padrao is not None, f"{nome_esperado} precisa de um default no Compose"
+    return padrao
+
+
+def _assert_host_publicado(host: str) -> None:
+    assert host not in HOSTS_LOOPBACK, (
+        f"CONFORTO_HOST em loopback no compose: {host}. Em contêiner isso torna "
+        "a porta publicada inalcançável; se foi deliberado, este arquivo inteiro "
+        "precisa ser reavaliado."
+    )
+
+
+def _destino_montagem(montagem: str | dict) -> str:
+    if isinstance(montagem, dict):
+        destino = montagem.get("target")
+        assert isinstance(destino, str), f"destino de volume Compose invalido: {montagem!r}"
+        return destino
+    partes = [parte for parte in montagem.split(":") if parte.startswith("/")]
+    assert partes, f"destino de volume Compose nao reconhecido: {montagem!r}"
+    # Na sintaxe curta, o alvo do contêiner é o último segmento absoluto;
+    # isso também tolera caminho de origem Windows e o sufixo opcional :ro.
+    return partes[-1]
 
 
 def _bool_declarado(bruto: str, monkeypatch) -> bool:
@@ -67,38 +120,84 @@ def _config(host: str) -> AppConfig:
 
 def test_o_compose_declara_escuta_fora_de_loopback():
     """Controle: se um dia o compose escutar em loopback, o resto muda de sentido."""
-    hosts = HOST_COMPOSE.findall((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    compose = _carregar_compose((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    declarado = _ambiente_do_servico(compose, "ict").get("CONFORTO_HOST")
 
-    assert hosts, "nenhum CONFORTO_HOST no compose.yaml -- o arquivo mudou de forma"
-    assert all(h not in HOSTS_LOOPBACK for h in hosts), (
-        f"CONFORTO_HOST em loopback no compose: {hosts}. Em contêiner isso torna "
-        "a porta publicada inalcançável; se foi deliberado, este arquivo inteiro "
-        "precisa ser reavaliado."
-    )
+    assert declarado, "ict nao declara CONFORTO_HOST no compose.yaml"
+    _assert_host_publicado(_resolver_compose(declarado, "CONFORTO_HOST"))
 
 
 def test_o_padrao_do_compose_consegue_iniciar(monkeypatch):
-    texto = (RAIZ / "compose.yaml").read_text(encoding="utf-8")
-    padroes = PADRAO_COMPOSE.findall(texto)
-    hosts = HOST_COMPOSE.findall(texto)
+    compose = _carregar_compose((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    ambiente = _ambiente_do_servico(compose, "ict")
 
-    assert padroes, "o compose deixou de declarar padrão para CONFORTO_COOKIE_SEGURO"
+    assert "CONFORTO_COOKIE_SEGURO" in ambiente, "ict nao declara CONFORTO_COOKIE_SEGURO"
+    assert "CONFORTO_HOST" in ambiente, "ict nao declara CONFORTO_HOST"
 
-    for padrao in padroes:
-        seguro = _bool_declarado(padrao, monkeypatch)
-        for host in hosts:
-            _validar_transporte(_config(host), seguro)
+    seguro = _bool_declarado(
+        _resolver_compose(ambiente["CONFORTO_COOKIE_SEGURO"], "CONFORTO_COOKIE_SEGURO"),
+        monkeypatch,
+    )
+    host = _resolver_compose(ambiente["CONFORTO_HOST"], "CONFORTO_HOST")
+    _validar_transporte(_config(host), seguro)
 
 
 def test_o_env_de_exemplo_local_consegue_iniciar(monkeypatch):
     """É o arquivo que a pessoa copia para `.env.docker` antes do primeiro `up`."""
     achados = VALOR_ENV.findall((RAIZ / ".env.docker.example").read_text(encoding="utf-8"))
+    compose = _carregar_compose((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    declarado = _ambiente_do_servico(compose, "ict").get("CONFORTO_HOST")
 
     assert len(achados) == 1, f"esperava uma declaração, achei {len(achados)}"
+    assert declarado, "ict nao declara CONFORTO_HOST no compose.yaml"
 
     seguro = _bool_declarado(achados[0], monkeypatch)
-    for host in HOST_COMPOSE.findall((RAIZ / "compose.yaml").read_text(encoding="utf-8")):
-        _validar_transporte(_config(host), seguro)
+    host = _resolver_compose(declarado, "CONFORTO_HOST")
+    _validar_transporte(_config(host), seguro)
+
+
+def test_leitor_compose_preserva_valores_aspados_e_environment_em_lista():
+    """YAML equivalente continua legível após aspas e troca do formato de environment."""
+    compose = _carregar_compose(
+        """
+services:
+  ict:
+    environment:
+      CONFORTO_HOST: "0.0.0.0"
+      CONFORTO_COOKIE_SEGURO: ${CONFORTO_COOKIE_SEGURO:-1}
+  coletor:
+    environment:
+      - SMTP_PASS=
+"""
+    )
+    ambiente = _ambiente_do_servico(compose, "ict")
+
+    assert ambiente["CONFORTO_HOST"] == "0.0.0.0"
+    assert _resolver_compose(ambiente["CONFORTO_HOST"], "CONFORTO_HOST") == "0.0.0.0"
+    assert _resolver_compose(ambiente["CONFORTO_COOKIE_SEGURO"], "CONFORTO_COOKIE_SEGURO") == "1"
+    assert _ambiente_do_servico(compose, "coletor") == {"SMTP_PASS": ""}
+
+
+def test_host_loopback_interpolado_e_recusado():
+    compose = _carregar_compose(
+        """
+services:
+  ict:
+    environment:
+      CONFORTO_HOST: ${CONFORTO_HOST:-127.0.0.1}
+"""
+    )
+    host = _resolver_compose(
+        _ambiente_do_servico(compose, "ict")["CONFORTO_HOST"], "CONFORTO_HOST"
+    )
+
+    assert host == "127.0.0.1"
+    with pytest.raises(AssertionError, match="loopback"):
+        _assert_host_publicado(host)
+
+
+def test_literal_seguro_do_compose_e_aceito():
+    assert _resolver_compose("1", "CONFORTO_COOKIE_SEGURO") == "1"
 
 
 def test_a_guarda_continua_recusando_o_que_deve_recusar():
@@ -109,10 +208,8 @@ def test_a_guarda_continua_recusando_o_que_deve_recusar():
 
 def _variaveis_do_servico(nome: str) -> set[str]:
     """Nomes de variavel do `environment:` de um servico do `compose.yaml`."""
-    texto = (RAIZ / "compose.yaml").read_text(encoding="utf-8")
-    bloco = re.search(rf"^  {nome}:\n(.*?)(?=^  [\w-]+:\n|\Z)", texto, re.M | re.S)
-    assert bloco, f"servico {nome} nao encontrado no compose.yaml"
-    return set(re.findall(r"^      ([A-Z][A-Z0-9_]+):", bloco.group(1), re.M))
+    compose = _carregar_compose((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    return set(_ambiente_do_servico(compose, nome))
 
 
 def test_o_servico_que_envia_email_recebe_a_senha_smtp():
@@ -129,7 +226,8 @@ def test_o_servico_que_envia_email_recebe_a_senha_smtp():
 def test_o_ict_nao_monta_volume_em_workspace_instance():
     """Chave de sessao e tokens vem de `/run/secrets`; o volume `instance` era um
     segundo lugar onde uma chave de assinatura antiga ficava esquecida."""
-    texto = (RAIZ / "compose.yaml").read_text(encoding="utf-8")
-    bloco = re.search(r"^  ict:\n(.*?)(?=^  [\w-]+:\n|\Z)", texto, re.M | re.S).group(1)
-    assert "/workspace/instance" not in bloco
-    assert "app_instance" not in texto
+    compose = _carregar_compose((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    volumes = compose["services"]["ict"].get("volumes", [])
+    destinos = {_destino_montagem(montagem) for montagem in volumes}
+    assert "/workspace/instance" not in destinos
+    assert "app_instance" not in compose.get("volumes", {})

@@ -48,11 +48,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Instaladas apenas no estagio `quality` da imagem e no venv local, nunca no
-# `runtime`. Vem sobre as de execucao, nao no lugar delas: a suite mede o
-# codigo real -- cabecalhos, CSRF e autenticacao sao verificados por inspecao
-# das funcoes de `app/seguranca/auth.py` (via inspect.getsource) e comparacao de
-# constantes, sem instanciar a fabrica nem usar app.test_client(). Ver o risco
-# registrado no AGENTS.md sobre o que essa suite nao cobre.
+# `runtime`. Vem sobre as de execucao, nao no lugar delas.
 dev = [
   "mypy>=2.4,<3",
   "ruff>=0.12,<1",
@@ -60,6 +56,8 @@ dev = [
   # Distribui a suite entre processos; cada worker recebe o proprio banco de
   # teste (ver `tests/conftest.py`).
   "pytest-xdist>=3.8,<4",
+  # Le o Compose estruturalmente nos testes da configuracao entregue.
+  "PyYAML>=6.0.4,<7",
   # Auditoria de CVE das dependencias instaladas. Piso na minor atual, teto na
   # proxima major -- politica de faixa do mantenedor.
   "pip-audit>=2.10,<3",
