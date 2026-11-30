@@ -103,12 +103,11 @@ Não use `down -v` sem decidir descartar os dados persistidos.
 ## Validar mudanças
 
 ```powershell
-docker compose --env-file .env.docker --profile quality run --build --rm quality
+.\scripts\quality.ps1
 ```
 
-`--build` mantém a validação explícita e reproduzível: o serviço `quality` não
-monta o código do host, e Compose reconstrói a imagem com o código atual, com
-cache, antes de executar os testes, e a suíte roda em paralelo.
+O script serializa as chamadas e executa o serviço `quality` com `--build`.
+O Compose reconstrói a imagem com o código do checkout antes de rodar os testes.
 
 O estágio `quality`, definido no `Dockerfile`, é a verificação. Mudanças de persistência,
 migrações, dependências ou contêineres também exigem a pilha completa e
