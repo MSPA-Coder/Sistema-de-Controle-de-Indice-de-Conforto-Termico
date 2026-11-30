@@ -9,7 +9,9 @@ Medido em 29/10/2026 retirando cada trava numa cópia do commit e rodando os arq
 
 Os testes de `tests/test_travas_postgres.py` seguem um padrão: uma "primeira operação" muda o estado e fica aberta
 (sem confirmar); a operação testada precisa esperar por ela e então enxergar o estado confirmado. A primeira só
-libera quando a segunda já esperou ou terminou, então o resultado não depende de sorte de tempo.
+libera quando a segunda já esperou ou terminou. Nos cenários de espera, o helper confirma o bloqueio entre as
+sessões por `pg_blocking_pids`; em `SKIP LOCKED`, confirma que a segunda operação terminou enquanto a linha
+continua presa. Assim, o resultado não depende de sorte de tempo.
 
 ## Travas de banco (PostgreSQL)
 
@@ -27,17 +29,20 @@ libera quando a segunda já esperou ou terminou, então o resultado não depende
 
 ## Travas em memória (`threading.Lock`/`RLock`)
 
-Protegem estado dentro de **um** processo e não aparecem no banco. Retiradas uma a uma, nenhum teste falha
-(0 de 22), e um teste que dependa de corrida entre threads do Python não é determinístico. Não há teste para elas.
+Protegem estado dentro de **um** processo e não aparecem no banco. Há testes de comportamento concorrente para
+alguns fluxos; eles não cobrem a retirada individual de cada lock listado abaixo. A afirmação anterior de que
+nenhum teste exercitava essas travas estava incorreta: `test_coletor_concorrencia.py`,
+`test_operacao_zonas_postgres.py` e `test_circuit_breaker.py` cobrem comportamentos específicos com threads,
+eventos ou reentrada controlada. A cobertura restante não equivale a uma prova de cada lock.
 
 | Trava | Protege |
 |---|---|
-| `coletor/controle.py` trava por zona (`_executar_exclusivo`) | um ciclo ou comando por zona por vez; o segundo recebe `ZonaOcupadaError` |
-| `termico/zona_service.py` (4) | resfriadores e histórico do gráfico por zona |
-| `nucleo/circuit_breaker.py` (2) | contagem de falhas e tentativas em voo do disjuntor |
-| `nucleo/cache.py` (4) | cache em memória |
-| `seguranca/limites.py` | contagem do limitador de consultas custosas |
-| `modbus/estrategias.py` (3) e `modbus/modbus_simulador.py` (7) | estado do simulador e das estratégias de cálculo |
+| `coletor/controle.py` trava por zona (`_executar_exclusivo`) | Recusa reentrada da mesma zona e permite outra zona: `test_operacao_zonas_postgres.py::test_lock_recusa_mesma_zona_libera_apos_erro_e_nao_bloqueia_outra`. A reconciliação também espera uma operação ativa antes de limpar: `test_coletor_concorrencia.py::test_limpeza_de_zona_removida_aguarda_operacao_ativa`. |
+| `termico/zona_service.py` (4) | Resfriadores e histórico do gráfico por zona. Há asserções de isolamento/limpeza em `test_operacao_zonas_postgres.py`, mas não disputa concorrente que prove individualmente cada lock. |
+| `nucleo/circuit_breaker.py` (2) | Contagem de falhas e tentativas em voo. Testes de threads cobrem teto de sondas em recuperação, sucesso antigo e fallback fora do lock em `test_circuit_breaker.py`; não retiram cada lock individualmente. |
+| `nucleo/cache.py` (4) | Cache em memória. Sem prova de disputa concorrente inventariada. |
+| `seguranca/limites.py` | Contagem do limitador de consultas custosas. Sem prova de disputa concorrente inventariada. |
+| `modbus/estrategias.py` (3) e `modbus/modbus_simulador.py` (7) | Estado do simulador e das estratégias de cálculo. Sem prova de disputa concorrente inventariada. |
 
 **Pendência declarada:** estas travas valem enquanto houver **uma instância** do coletor/servidor. O desenho atual
 tem uma, mas nada no código ou nos testes impede subir duas; se isso mudar, o estado deixa de ser protegido por

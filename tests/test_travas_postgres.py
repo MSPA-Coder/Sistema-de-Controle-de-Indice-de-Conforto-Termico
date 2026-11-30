@@ -7,7 +7,8 @@ tempo: a primeira operação só libera quando a segunda já esperou ou terminou
 """
 
 import json
-from concurrent.futures import ThreadPoolExecutor, wait
+import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
@@ -21,12 +22,29 @@ def _chave(conn, texto):
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (texto,))
 
 
-def _com_primeira_operacao_aberta(testada, trava, mexer_no_estado):
-    """Roda `testada` enquanto `mexer_no_estado(conn)` segura `trava(conn)`; devolve (resultado, erro) da testada."""
+def _bloqueio_observado(pid: int, timeout: float = 10) -> bool:
+    limite = time.monotonic() + timeout
+    while time.monotonic() < limite:
+        with conexao(escrita=False) as conn:
+            bloqueada = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                "WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)))",
+                (pid,),
+            ).fetchone()[0]
+        if bloqueada:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _com_primeira_operacao_aberta(testada, trava, mexer_no_estado, *, esperar_bloqueio=True):
+    """Roda `testada` enquanto a primeira transação mantém a trava e o estado sem confirmar."""
     preparada, liberar = Event(), Event()
+    pid_primaria = []
 
     def primeira():
         with conexao() as conn:
+            pid_primaria.append(conn.execute("SELECT pg_backend_pid()").fetchone()[0])
             trava(conn)
             mexer_no_estado(conn)
             preparada.set()
@@ -42,9 +60,16 @@ def _com_primeira_operacao_aberta(testada, trava, mexer_no_estado):
         a = pool.submit(primeira)
         assert preparada.wait(timeout=10)
         b = pool.submit(segunda)
-        # Com a trava a segunda continua esperando; sem ela já terminou.
-        wait([b], timeout=1.5)
-        liberar.set()
+        try:
+            if esperar_bloqueio:
+                assert _bloqueio_observado(pid_primaria[0]), (
+                    "O ensaio precisa observar a segunda sessão bloqueada pela primeira no PostgreSQL."
+                )
+            else:
+                # SKIP LOCKED precisa terminar e pular a linha antes da primeira confirmar.
+                b.result(timeout=10)
+        finally:
+            liberar.set()
         a.result(timeout=10)
         resultado = b.result(timeout=10)
     return resultado if isinstance(resultado, tuple) else (resultado, None)
@@ -225,6 +250,7 @@ def test_reivindicar_a_fila_pula_o_item_que_outra_transacao_ja_segura(banco):
         n._reivindicar_outbox,
         lambda conn: None,
         lambda conn: conn.execute("SELECT id FROM notificacoes_outbox WHERE id = ? FOR UPDATE", (item_id,)).fetchall(),
+        esperar_bloqueio=False,
     )
 
     assert erro is None
