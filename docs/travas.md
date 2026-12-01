@@ -40,7 +40,7 @@ eventos ou reentrada controlada. A cobertura restante não equivale a uma prova 
 | `coletor/controle.py` trava por zona (`_executar_exclusivo`) | Recusa reentrada da mesma zona e permite outra zona: `test_operacao_zonas_postgres.py::test_lock_recusa_mesma_zona_libera_apos_erro_e_nao_bloqueia_outra`. A reconciliação também espera uma operação ativa antes de limpar: `test_coletor_concorrencia.py::test_limpeza_de_zona_removida_aguarda_operacao_ativa`. |
 | `termico/zona_service.py` (4) | Resfriadores e histórico do gráfico por zona. Há asserções de isolamento/limpeza em `test_operacao_zonas_postgres.py`, mas não disputa concorrente que prove individualmente cada lock. |
 | `nucleo/circuit_breaker.py` (2) | Contagem de falhas e tentativas em voo. Testes de threads cobrem teto de sondas em recuperação, sucesso antigo e fallback fora do lock em `test_circuit_breaker.py`; não retiram cada lock individualmente. |
-| `nucleo/cache.py` (4) | Cache em memória. Sem prova de disputa concorrente inventariada. |
+| `nucleo/cache.py` (4) | A aquisição em `get` e `set` protege contra a remoção de uma entrada expirada apagar uma gravação nova concorrente: `test_cache_concorrencia.py::test_leitura_expirada_nao_apaga_gravacao_concorrente`. Na auditoria isolada, retirar individualmente cada aquisição fez esse cenário falhar em 3/3 repetições. A prova cobre só essa disputa, não `delete` nem `clear`. |
 | `seguranca/limites.py` | Contagem do limitador de consultas custosas. Sem prova de disputa concorrente inventariada. |
 | `modbus/estrategias.py` (3) e `modbus/modbus_simulador.py` (7) | Estado do simulador e das estratégias de cálculo. Sem prova de disputa concorrente inventariada. |
 
