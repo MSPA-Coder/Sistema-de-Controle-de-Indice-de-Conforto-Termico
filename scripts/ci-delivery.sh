@@ -36,7 +36,7 @@ for pair in "$app_id imagem" "$pg_id postgres"; do
     read -r id file <<<"$pair"
     docker save "$id" -o "$RUNNER_TEMP/$file.tar"
     chmod 0644 "$RUNNER_TEMP/$file.tar"
-    docker compose -f .github/docker-compose.yml run --rm trivy \
+    docker compose -f ci/docker-compose.yml run --rm trivy \
         --cache-dir /tmp/trivy-cache image --input "/varredura/$file.tar" \
         --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format table
 done
