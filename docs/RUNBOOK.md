@@ -167,9 +167,7 @@ O deploy oficial vem de `_manutencao/vps/deploy.sh` e está instalado como
 ~/deploy.sh conforto
 ```
 
-Publique com commit direto no `main` e `git push`, depois da verificação
-completa na máquina; não há PR nem espera de CI, que roda depois do push só
-como aviso. Rode o deploy só quando o usuário mandar.
+Valide localmente, abra um PR e aguarde a CI passar antes do merge. Rode o deploy só quando o usuário mandar.
 
 Não edite nem commite no VPS. O script exige checkout limpo, avança a partir
 do `main`, reconstrói a imagem e valida o endereço público. `~/deploy.sh

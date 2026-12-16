@@ -39,3 +39,15 @@ htmlcov
 .coverage.*
 CodexTemp
 .claude
+
+# Proteção local
+**/.git
+**/.env
+**/.env.*
+**/.secrets
+**/.certs
+**/*.pem
+**/*.key
+**/*.dump
+**/*.sqlite3
+**/*.local.json
