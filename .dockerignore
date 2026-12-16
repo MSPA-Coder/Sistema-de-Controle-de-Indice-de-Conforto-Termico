@@ -12,6 +12,8 @@ __pycache__
 *.db-*
 .env
 .env.*
+**/.env
+**/.env.*
 # Exceção única e deliberada: o arquivo de EXEMPLO é versionado, não tem
 # segredo nenhum e é o que a pessoa copia antes do primeiro `up`. Ele entra no
 # contexto para que `tests/test_configuracao_entregue_sobe.py` possa conferir
@@ -39,3 +41,13 @@ htmlcov
 .coverage.*
 CodexTemp
 .claude
+
+# Proteção local
+**/.git
+**/.secrets
+**/.certs
+**/*.pem
+**/*.key
+**/*.dump
+**/*.sqlite3
+**/*.local.json
